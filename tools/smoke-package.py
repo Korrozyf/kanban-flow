@@ -111,7 +111,7 @@ def browser_session(driver, browser, binary, archive, work, manifest):
         }}
     else:
         caps = {"browserName": "firefox", "moz:firefoxOptions": {
-            "binary": binary, "args": ["-headless", "-remote-allow-system-access"],
+            "binary": binary, "args": ["-headless"],
             "prefs": {"network.proxy.type": 1, "network.proxy.http": "127.0.0.1", "network.proxy.http_port": 9,
                       "network.proxy.ssl": "127.0.0.1", "network.proxy.ssl_port": 9, "network.dns.disablePrefetch": True},
         }}
@@ -259,7 +259,9 @@ def main():
                 # Only the isolated test browser uses privileged WebDriver for
                 # looking up the randomly assigned extension origin.
                 env["MOZ_REMOTE_ALLOW_SYSTEM_ACCESS"] = "1"
-            extra = ["--host", "127.0.0.1"] if args.browser == "firefox" else ["--allowed-ips=127.0.0.1"]
+            # GeckoDriver must grant system access; Firefox rejects it in session arguments.
+            extra = (["--host", "127.0.0.1", "--allow-system-access"]
+                     if args.browser == "firefox" else ["--allowed-ips=127.0.0.1"])
             proc = subprocess.Popen([args.driver, f"--port={port}", *extra], stdout=log, stderr=log, env=env)
             try:
                 def started():
