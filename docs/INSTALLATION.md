@@ -101,15 +101,23 @@ Use the **"Settings backup"** section of the options page:
 
 - **Export** produces a JSON file. Choose which configured projects to include; global
   settings are always included, and **Select none** creates a global-settings-only file.
-  By default the **API token is not included** (tick the checkbox to add it — in that
-  case, treat the file like a password).
-- **Import** saves the configuration immediately, even on a fresh installation without
-  an API token. Saved issue-type and workflow selections are shown as unverified until
-  you re-enter the token and Kanban Flow can load the matching JIRA choices. An import
-  without a token keeps the token already in place.
+  The optional checkbox controls all three JIRA connection settings together: site URL,
+  Atlassian e-mail, and API token. It is unchecked by default; any export containing the
+  token must be treated like a password.
+- **Import** tests the effective JIRA connection before changing or saving anything. If
+  the file omits connection settings, the current URL, e-mail, and token must already
+  form a working connection; that trio is preserved intact. If the file includes all
+  three, those imported credentials are tested. A missing, incomplete, invalid, or
+  unreachable connection leaves the current configuration unchanged. A fresh install
+  therefore needs either valid credentials entered before import or an export that
+  includes the connection settings.
+- Older format-v4 exports remain supported. When their old token checkbox was unchecked,
+  the URL and e-mail in the file are ignored as connection fields, and the current
+  connection trio is preserved.
 
 Export right after your initial setup: it saves you from re-entering everything after a
-reinstall or a machine change.
+reinstall or a machine change. For a portable backup that restores a fresh install, opt
+in to include all three connection settings and protect the resulting file accordingly.
 
 ---
 

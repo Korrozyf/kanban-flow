@@ -96,16 +96,24 @@ const completeConfig = {
   ],
 };
 
-test("current global and per-project settings round-trip into an empty configuration", () => {
+const localConnection = {
+  baseUrl: "https://local.atlassian.net",
+  email: "local@example.com",
+  token: "local-token",
+};
+
+test("global and per-project settings round-trip while omitted JIRA settings stay private", () => {
   const store = loadStore();
-  const exported = plain(store.buildExport(completeConfig, { includeToken: false }));
-  const imported = plain(store.parseImport(exported, {}).config);
+  const exported = plain(store.buildExport(completeConfig, { includeJiraConnection: false }));
+  const parsed = plain(store.parseImport(exported, localConnection));
+  const imported = parsed.config;
 
   assert.equal(exported.formatVersion, store.EXPORT_FORMAT);
-  assert.equal(Object.hasOwn(exported.config, "token"), false);
-  assert.equal(imported.token, "");
-  assert.equal(imported.baseUrl, completeConfig.baseUrl);
-  assert.equal(imported.email, completeConfig.email);
+  assert.equal(exported.jiraConnectionIncluded, false);
+  for (const key of ["baseUrl", "email", "token"]) {
+    assert.equal(Object.hasOwn(exported.config, key), false, `${key} must not be exported`);
+    assert.equal(imported[key], localConnection[key], `${key} must be retained from current settings`);
+  }
   assert.equal(imported.startDate, completeConfig.startDate);
   assert.equal(imported.buildPeriodMode, completeConfig.buildPeriodMode);
   assert.equal(imported.runPeriodMode, completeConfig.runPeriodMode);
@@ -120,7 +128,20 @@ test("current global and per-project settings round-trip into an empty configura
   assert.equal(imported.churnEndTime, completeConfig.churnEndTime);
   assert.equal(imported.storyPointsField, completeConfig.storyPointsField);
   assert.deepEqual(imported.projects, completeConfig.projects);
-  assert.ok(store.parseImport(exported, {}).warnings.some((warning) => warning.includes("API token")));
+  assert.equal(parsed.jiraConnectionIncluded, false);
+  assert.ok(parsed.warnings.some((warning) => warning.includes("kept from the current")));
+});
+
+test("explicitly included JIRA connection exports and imports all three fields", () => {
+  const store = loadStore();
+  const exported = plain(store.buildExport(completeConfig, { includeJiraConnection: true }));
+  const imported = plain(store.parseImport(exported, {}).config);
+
+  assert.equal(exported.jiraConnectionIncluded, true);
+  for (const key of ["baseUrl", "email", "token"]) {
+    assert.equal(exported.config[key], completeConfig[key]);
+    assert.equal(imported[key], completeConfig[key]);
+  }
 });
 
 test("project selection includes only checked IDs and retains source order", () => {
@@ -129,20 +150,79 @@ test("project selection includes only checked IDs and retains source order", () 
     projectIds: ["team-2"],
   }));
   assert.deepEqual(exported.config.projects.map((project) => project.id), ["team-2"]);
+  assert.equal(Object.hasOwn(exported.config, "baseUrl"), false);
 });
 
-test("an empty project selection exports global settings only", () => {
+test("an empty project selection exports global settings only without JIRA settings", () => {
   const store = loadStore();
   const exported = plain(store.buildExport(completeConfig, { projectIds: [] }));
   assert.deepEqual(exported.config.projects, []);
-  assert.equal(exported.config.baseUrl, completeConfig.baseUrl);
+  assert.equal(Object.hasOwn(exported.config, "baseUrl"), false);
+  assert.equal(Object.hasOwn(exported.config, "email"), false);
+  assert.equal(Object.hasOwn(exported.config, "token"), false);
 });
 
-test("API token remains opt-in and an omitted token preserves the destination token", () => {
+test("an import without JIRA settings requires a complete current connection", () => {
   const store = loadStore();
-  const withoutToken = plain(store.buildExport(completeConfig, {}));
-  const withToken = plain(store.buildExport(completeConfig, { includeToken: true }));
-  assert.equal(Object.hasOwn(withoutToken.config, "token"), false);
-  assert.equal(withToken.config.token, completeConfig.token);
-  assert.equal(store.parseImport(withoutToken, { token: "existing-token" }).config.token, "existing-token");
+  const exported = plain(store.buildExport(completeConfig, {}));
+  assert.throws(
+    () => store.parseImport(exported, {}),
+    /does not include JIRA connection settings.*no complete JIRA connection is configured/
+  );
+  assert.throws(
+    () => store.parseImport(exported, { baseUrl: localConnection.baseUrl, email: localConnection.email }),
+    /no complete JIRA connection is configured/
+  );
+});
+
+test("legacy v4 exports without the token preserve the complete local connection", () => {
+  const store = loadStore();
+  const legacy = {
+    app: "kanban-flow",
+    formatVersion: 4,
+    tokenIncluded: false,
+    config: {
+      baseUrl: completeConfig.baseUrl,
+      email: completeConfig.email,
+      projects: [],
+    },
+  };
+  const imported = plain(store.parseImport(legacy, localConnection));
+  assert.equal(imported.jiraConnectionIncluded, false);
+  assert.deepEqual(imported.config && {
+    baseUrl: imported.config.baseUrl,
+    email: imported.config.email,
+    token: imported.config.token,
+  }, localConnection);
+});
+
+test("legacy v4 exports with the token still import the full JIRA connection", () => {
+  const store = loadStore();
+  const legacy = {
+    app: "kanban-flow",
+    formatVersion: 4,
+    tokenIncluded: true,
+    config: {
+      baseUrl: completeConfig.baseUrl,
+      email: completeConfig.email,
+      token: completeConfig.token,
+      projects: [],
+    },
+  };
+  const imported = plain(store.parseImport(legacy, {}));
+  assert.equal(imported.jiraConnectionIncluded, true);
+  assert.equal(imported.config.baseUrl, completeConfig.baseUrl);
+  assert.equal(imported.config.email, completeConfig.email);
+  assert.equal(imported.config.token, completeConfig.token);
+});
+
+test("a file marked as containing JIRA settings must include the complete trio", () => {
+  const store = loadStore();
+  const incomplete = {
+    app: "kanban-flow",
+    formatVersion: 5,
+    jiraConnectionIncluded: true,
+    config: { baseUrl: completeConfig.baseUrl, email: completeConfig.email },
+  };
+  assert.throws(() => store.parseImport(incomplete, localConnection), /incomplete JIRA connection settings/);
 });

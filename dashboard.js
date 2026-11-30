@@ -11,6 +11,7 @@
   let loadedProject = null;
   let loadedMode = null;
   let selectedWeekIndex = -1;
+  let analysisRequestId = 0;
 
   function setStatus(msg, kind) {
     const panel = $("statusPanel");
@@ -389,7 +390,8 @@
     showView("build");
 
     const last = (arr) => arr[arr.length - 1];
-    const aggLabel = r.aggregate === "average" ? "(average)" : "(median)";
+    const aggregationName = r.aggregate === "average" ? "Average" : "Median";
+    const aggLabel = `(${aggregationName.toLowerCase()})`;
     const values = r;
 
     renderComparisonNote(r, index, "build");
@@ -489,7 +491,8 @@
       });
     }
     JKDCharts.lineChart($("cycleChart"), {
-      title: `Cycle time per week (${durationScopeLabel(r.durationFilters && r.durationFilters.cycle)})`, seriesLabel: "Cycle time", unit: "days",
+      title: `${aggregationName} cycle time per week (${durationScopeLabel(r.durationFilters && r.durationFilters.cycle)})`,
+      seriesLabel: `${aggregationName} cycle time`, unit: "days",
       labels, values: r.cycleWeekly, ...chartOptions(r, index),
     });
     renderStatusTimeCharts("build", r.statusDuration, index, r.weeks[index]);
@@ -616,17 +619,18 @@
     resolEl.innerHTML = resolInfo
       ? `<span class="age-dot" aria-hidden="true"></span>${fmtDuration(r.avgResolutionHours)}`
       : "–";
-    $("runResolNote").textContent =
-      r.avgResolutionCount === 0
-        ? `no ticket closed in the week ${curLabel}`
-        : `average created → closed over ${r.avgResolutionCount} closed ticket(s) ` +
-          `in the week ${curLabel}` +
-          (r.avgResolutionPrevSameElapsed == null
-            ? " — no previous week to compare"
-            : ctx.isCurrent
-              ? ` — vs ${fmtDuration(r.avgResolutionPrevSameElapsed)} over the same period ` +
-                `of the previous week (${r.elapsedHours} h elapsed)`
-              : ` — vs ${fmtDuration(r.avgResolutionPrevSameElapsed)} in the previous week`);
+    const currentResolutionNote = r.closedThisWeek === 0
+      ? `no ticket closed in the week ${curLabel}`
+      : r.avgResolutionCount === 0
+        ? `${r.closedThisWeek} ticket(s) closed in the week ${curLabel}, but no valid creation → closing duration was available`
+        : `mean created → closed over ${r.avgResolutionCount} of ${r.closedThisWeek} ticket(s) closed in the week ${curLabel}`;
+    const previousResolutionNote = r.avgResolutionPrevSameElapsed == null
+      ? " — no previous week with valid durations to compare"
+      : ctx.isCurrent
+        ? ` — vs ${fmtDuration(r.avgResolutionPrevSameElapsed)} over ${r.avgResolutionPrevSameElapsedCount} ticket(s) ` +
+          `closed in the same period of the previous week (${r.elapsedHours} h elapsed)`
+        : ` — vs ${fmtDuration(r.avgResolutionPrevSameElapsed)} over ${r.avgResolutionPrevSameElapsedCount} ticket(s) in the previous week`;
+    $("runResolNote").textContent = currentResolutionNote + previousResolutionNote;
 
     trendBadge("runOpenTrend", r.trends.open);
     trendBadge("runCloseTrend", r.trends.close);
@@ -937,6 +941,16 @@
     });
   }
 
+  function clearDashboard() {
+    $("dashboard").classList.add("hidden");
+    setExportEnabled(false);
+    lastRender = null;
+    loadedResult = null;
+    loadedProject = null;
+    loadedMode = null;
+    selectedWeekIndex = -1;
+  }
+
   function markdownExport() {
     if (!loadedResult || !loadedProject || selectedWeekIndex < 0 ||
         typeof JKDMarkdown === "undefined") return null;
@@ -1059,18 +1073,22 @@
   }
 
   async function runAnalysis() {
+    const requestId = ++analysisRequestId;
     const id = $("projectSelect").value;
     if (!id) {
-      $("dashboard").classList.add("hidden");
-      setExportEnabled(false);
-      lastRender = null;
+      clearDashboard();
       setStatus("Select a team to display its flow metrics.");
       return;
     }
     const project = (cfg.projects || []).find((p) => p.id === id);
-    if (!project) return;
+    if (!project) {
+      clearDashboard();
+      setStatus("The selected team is no longer configured. Review the team list in Settings.", "error");
+      return;
+    }
 
     if (!cfg.baseUrl || !cfg.email || !cfg.token) {
+      clearDashboard();
       setStatus(
         "Incomplete settings: fill in the JIRA URL, e-mail and API token in ⚙ Settings.",
         "error"
@@ -1078,23 +1096,20 @@
       return;
     }
 
-    $("dashboard").classList.add("hidden");
-    setExportEnabled(false);
-    lastRender = null;
+    clearDashboard();
     setStatus(`Loading data for "${project.name}"…`, "loading");
+    const reportProgress = (message) => {
+      if (requestId === analysisRequestId) setStatus(message, "loading");
+    };
 
     try {
       const client = JKDJira.makeClient(cfg);
       const isRun = project.mode === "run";
       const r = isRun
-        ? await JKDMetrics.analyzeRunProject(client, project, cfg, (m) =>
-            setStatus(m, "loading")
-          )
-        : await JKDMetrics.analyzeProject(client, project, cfg, (m) =>
-            setStatus(m, "loading")
-          );
+        ? await JKDMetrics.analyzeRunProject(client, project, cfg, reportProgress)
+        : await JKDMetrics.analyzeProject(client, project, cfg, reportProgress);
+      if (requestId !== analysisRequestId) return;
       if (r.future) {
-        $("dashboard").classList.add("hidden");
         const d = r.firstWeekStart.toLocaleDateString("en-GB");
         setStatus(
           `The start date (week of ${d}) is in the future ` +
@@ -1112,6 +1127,7 @@
       renderSelectedWeek(selectedWeekIndex);
       setExportEnabled(true);
     } catch (e) {
+      if (requestId !== analysisRequestId) return;
       console.error(e);
       let hint = "";
       if (e.status === 401 || e.status === 403) {

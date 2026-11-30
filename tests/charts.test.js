@@ -57,6 +57,41 @@ vm.runInContext(
   { filename: "lib/charts.js" }
 );
 
+test("line chart replaces values and accessible labels when the aggregate changes", () => {
+  const container = new FakeSvgElement("div");
+  context.JKDCharts.lineChart(container, {
+    title: "Median cycle time per week",
+    seriesLabel: "Median cycle time",
+    unit: "days",
+    labels: ["Week 1", "Week 2"],
+    values: [3, 4],
+    selectedIndex: 1,
+  });
+  const medianSvg = container.children[0];
+
+  context.JKDCharts.lineChart(container, {
+    title: "Average cycle time per week",
+    seriesLabel: "Average cycle time",
+    unit: "days",
+    labels: ["Week 1", "Week 2"],
+    values: [8, 12],
+    selectedIndex: 1,
+  });
+
+  const svg = container.children[0];
+  const nodes = descendants(svg);
+  const title = nodes.find((node) => node.tagName === "title");
+  const description = nodes.find((node) => node.tagName === "desc");
+  const dataLabels = nodes.filter((node) =>
+    node.tagName === "text" && (node.getAttribute("class") || "").split(/\s+/).includes("bar-value")
+  );
+
+  assert.notEqual(svg, medianSvg);
+  assert.equal(title.textContent, "Average cycle time per week");
+  assert.equal(description.textContent, "Average cycle time: Week 1 8 days, Week 2 12 days.");
+  assert.deepEqual(dataLabels.map((node) => node.textContent), ["8.0", "12.0"]);
+});
+
 test("monthly grouped chart omits bar-value labels but retains accessible data text", () => {
   const container = new FakeSvgElement("div");
   const description = "Jan: 2026 created 5, closed 3; 2025 created 4, closed 2.";

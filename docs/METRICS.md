@@ -486,10 +486,13 @@ cycleWeekly[w] = median(eligible Cycle values of week w)     ← or average
 ```
 
 The median is the default for Cycle Time because a single very old ticket would otherwise
-dominate the average. A week with no eligible Cycle ticket has no value (the chart shows a
-gap, the card shows `–`). Cycle trends use `higherIsBetter = false`. Settings load issue
-types from the current team's JIRA project, then load common statuses for the selected
-types. Start-status selections are validated against those JIRA choices before saving.
+dominate the average. The selected statistic is identified on the Cycle Time chart and in
+Markdown exports. A week with no eligible Cycle ticket has no value (the chart shows a gap,
+the card shows `–`). Cycle trends use the same weekly values and `higherIsBetter = false`.
+The setting applies to Cycle Time only; the separately returned weekly Lead Time series uses
+an arithmetic mean and is not displayed as a chart. Settings load issue types from the
+current team's JIRA project, then load common statuses for the selected types. Start-status
+selections are validated against those JIRA choices before saving.
 
 The **Epic Lead Time overview** is presented as three period-based indicators instead
 of a weekly chart: latest Epic closure, arithmetic mean Lead Time for Epics closed in the
@@ -660,14 +663,18 @@ if at least one of the two weeks has a creation on them**.
 ### 7.6 Average resolution time
 
 ```
-population = tickets closed within the reference week      (= the closed list)
-avgResolutionHours = mean( closing date − creation date )   over that population
+closed = tickets with a canonical closing date within the reference week
+sample = closed tickets with finite creation/closing dates and closing ≥ creation
+avgResolutionHours = arithmetic mean(closing date − creation date) over sample
 ```
 
-Comparison base: the same mean over the tickets closed in the previous week **within
-the same elapsed duration** (`[previous week start, prevCut[`). Trend: shorter is
-better. The card carries a coloured dot with the list thresholds (≤ 1 day, ≤ 2 days,
-> 2 days).
+A zero-hour duration is valid. Missing, invalid, or negative durations remain in the
+closed-ticket list but are excluded from the mean and its sample count; an empty sample is
+`null`, not zero. The dashboard reports the valid sample size out of all closures. The
+comparison mean and sample use closures in the previous week **within the same elapsed
+duration** (`[previous week start, prevCut[`). Trend: shorter is better. The card carries a
+coloured dot with the list thresholds (≤ 1 day, ≤ 2 days, > 2 days). The Markdown export
+includes both current and comparison sample counts.
 
 ### 7.7 Unassigned tickets
 

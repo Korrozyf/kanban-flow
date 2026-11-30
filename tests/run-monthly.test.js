@@ -130,6 +130,9 @@ test("Run Markdown summary includes monthly counts without ticket details", () =
       closedThisWeek: 2,
       createdThisWeek: 3,
       avgResolutionHours: 24,
+      avgResolutionCount: 2,
+      avgResolutionPrevSameElapsed: 12,
+      avgResolutionPrevSameElapsedCount: 1,
       trends: { open: { direction: "na" }, close: { direction: "na" }, created: { direction: "na" }, resolution: { direction: "na" } },
       isCurrent: false,
       cutoff: new Date(2026, 2, 8),
@@ -156,6 +159,7 @@ test("Run Markdown summary includes monthly counts without ticket details", () =
     generatedAt: new Date(2026, 2, 15),
   }).markdown;
   assert.match(output, /\| Unresolved tickets \(on board \+ backlog\) \| 1 \|/);
+  assert.match(output, /\| Average resolution time \| 1\.0 d \| Unavailable \| 2 of 2 closed; previous 1 \|/);
   assert.match(output, /Unresolved tickets \(on board \+ backlog\) are a stock at the selected cut-off/);
   assert.match(output, /## Monthly opened vs closed/);
   assert.match(output, /Opened \/ created 2026.*Closed 2026.*Opened \/ created 2025.*Closed 2025/);

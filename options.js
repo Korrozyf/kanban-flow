@@ -1173,10 +1173,10 @@
 
   /* Export: downloads current global settings and the selected projects. */
   function exportConfig() {
-    const includeToken = $("includeToken").checked;
+    const includeJiraConnection = $("includeJiraConnection").checked;
     const projectIds = Array.from($("exportProjectList").querySelectorAll("[data-export-project-id]:checked"))
       .map((input) => input.value);
-    const payload = JKDStore.buildExport(collectConfig(), { includeToken, projectIds });
+    const payload = JKDStore.buildExport(collectConfig(), { includeJiraConnection, projectIds });
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const stamp = new Date().toISOString().slice(0, 10);
@@ -1190,7 +1190,7 @@
     const count = payload.config.projects.length;
     const projectSummary = count ? `${count} project(s)` : "global settings only";
     backupMsg(
-      `✓ Exported ${projectSummary}${includeToken ? " (API token included — keep this file safe)" : " (without the API token)"}.`,
+      `✓ Exported ${projectSummary}${includeJiraConnection ? " (JIRA connection settings included — keep this file safe)" : " (without JIRA connection settings)"}.`,
       "ok"
     );
   }
@@ -1205,23 +1205,33 @@
       const nb = config.projects.length;
       const ok = window.confirm(
         `Replace the current settings with the file's?\n` +
-          `${nb} team(s) will be imported. This action overwrites the current settings.`
+          `${nb} team(s) will be imported. The effective JIRA connection will be tested before anything is changed.`
       );
       if (!ok) {
         backupMsg("Import cancelled.", "");
         return;
       }
-      applyConfig(config);
-      // Restore the complete payload before contacting JIRA. A fresh install may
-      // not have an API token yet, and catalog validation must not block backup
-      // recovery or hide saved selections until credentials are re-entered.
-      await JKDStore.saveConfig(config);
+      backupMsg("Verifying the JIRA connection before importing…", "loading");
+      await JKDImport.verifyConnectionAndCommit(
+        config,
+        (candidate) => JKDJira.makeClient(candidate).testConnection(),
+        async (candidate) => {
+          await JKDStore.saveConfig(candidate);
+          applyConfig(candidate);
+        }
+      );
       const suffix = warnings.length ? " — " + warnings.join(" ") : "";
-      const credentialNote = !config.token
-        ? " Enter the API token to load and verify the imported JIRA-backed choices."
-        : "";
-      backupMsg(`✓ Settings imported and saved (${nb} team(s)).${credentialNote}${suffix}`, "ok");
+      backupMsg(`✓ JIRA connection verified; settings imported and saved (${nb} team(s)).${suffix}`, "ok");
     } catch (e) {
+      if (e && e.connectionFailure) {
+        const hint = e.status === 401 || e.status === 403
+          ? " JIRA rejected the e-mail or API token."
+          : e.status === 404
+            ? " Check the JIRA site URL."
+            : " Check the site URL and network connection.";
+        backupMsg(`✗ Import not applied: the JIRA connection could not be verified.${hint} Current settings are unchanged.`, "err");
+        return;
+      }
       backupMsg(`✗ ${e.message || "Import failed."}`, "err");
     }
   }

@@ -93,8 +93,8 @@ open an issue if something looks wrong.
 - **Weekly trends = selected reference week compared to its previous loaded week**
   (weekly KPI cards in Build and Run). For the true current week, Run comparisons
   retain the same-elapsed-time basis. The Epic Lead Time overview summarizes the full observed period and has no weekly trend.
-- **Export / import of settings** as JSON (API token excluded by default) so you don't
-  have to re-enter everything after a reinstall — see "Updating the extension".
+- **Export / import of settings** as JSON (JIRA connection settings excluded by default)
+  so you don't have to re-enter everything after a reinstall — see "Updating the extension".
 - **Export the dashboard as an image** (PNG or JPG): `🖼 Export image` button in the top
   bar. The capture covers the **entire metrics page** (not just the visible area),
   with a header showing team / mode / period / generation date. Ticket lists stay
@@ -157,8 +157,9 @@ Build metrics use weekly completed-ticket windows unless a row states otherwise:
   from the three on-board groups. Existing saved Board statuses migrate to Waiting,
   except those already classified as Work in progress or Done.
 - **Cycle Time** weekly aggregation is the **median** by default (more robust to
-  outliers), configurable to average. The closed-ticket Lead Time indicator is always the
-  arithmetic mean across the full observed period, independent of the weekly aggregation setting.
+  outliers), configurable to average. The selected statistic is named in the Cycle Time
+  chart and Markdown export. The closed-ticket Lead Time indicator is always the arithmetic
+  mean across the full observed period, independent of the weekly aggregation setting.
 - **Weekly trends** compare the selected reference week to its immediately preceding loaded week; at or below the "stable" threshold (10% by default), the change is considered stable. Lead Time is period-based and has no weekly trend.
 
 ## Run mode (support / run Kanban)
@@ -177,7 +178,7 @@ selected reference week without presenting a historical selection as current. Me
 | **Opened vs closed by month** | January through the current month of the current calendar year, compared with the same months last year. Opened means created during the month; closed uses the Run closing-date rule. Completed months compare full months; the current month compares month-to-date against the same elapsed duration last year, capped at that month's end. It uses the team's project, Run labels, Issue types counted and Additional JQL, regardless of the weekly analysis-period selection. If its separate query fails or reaches JIRA's result limit, weekly Run metrics remain available and the monthly chart is explicitly marked unavailable. |
 | **Tickets created per day** | Chart of creations per day in the selected week compared with its previous loaded week. Working days (Mon→Fri) are always shown; weekend days appear only when non-zero. |
 | **Created tickets** | Number created in the selected week. For the current week, the comparison uses the same elapsed duration; past weeks compare complete weeks. |
-| **Average resolution time** | Average `created → closed` delay for closures in the selected week. For the current week, the comparison uses the same elapsed duration; shorter is better. |
+| **Average resolution time** | Arithmetic mean of valid, non-negative `created → closed` durations for tickets closed in the selected week. Missing or invalid dates are excluded; a zero-hour duration is valid. The dashboard shows the valid sample out of all closures, including the comparison sample. For the current week, the comparison uses the same elapsed duration; shorter is better. |
 | **Unassigned** | List of open tickets with no assignee at the selected cut-off. |
 | **Highest priority** | Snapshot at the selected cut-off, sorted by priority then creation date, with first-comment and resolution delays. |
 
@@ -338,25 +339,40 @@ export/import feature.
 
 ### Update procedure
 1. ⚙ Settings → section **4. Settings backup** → select the projects to include
-   (all are selected by default; **Select none** exports global settings only), then
-   choose **⬇ Export settings** → a `kanban-flow-config_YYYY-MM-DD.json` file is downloaded.
+   (all are selected by default; **Select none** exports global settings only). The
+   checkbox can optionally include the JIRA site URL, Atlassian e-mail, and API token
+   together; leave it unchecked for a credential-free backup. Choose **⬇ Export settings**
+   to download `kanban-flow-config_YYYY-MM-DD.json`.
 2. Install the new version (Chrome: *Reload* is enough if it's the same folder, and
    settings are preserved; temporary Firefox: reload the add-on).
-3. ⚙ Settings → **⬆ Import settings** → select the file. Settings are applied **and
-   saved immediately**, without requiring a live JIRA connection. On a fresh install,
-   enter the API token to load and verify the imported JIRA-backed choices.
+3. ⚙ Settings → **⬆ Import settings** → select the file. Before applying anything, Kanban
+   Flow tests the effective JIRA connection. If the file omits connection settings, the
+   current URL, e-mail, and token must already form a working connection. If the file
+   includes all three, those credentials are tested instead. A failed test leaves the
+   existing settings unchanged.
 
-### About the API token
-- It is **not** exported by default (it's a secret equivalent to a password). Check
-  "Include the API token in the export" if you want a self-contained file — in that
-  case, treat the file like a password.
-- On import, a file **without** a token never removes the one already saved: you only
-  have to re-enter it if the extension was actually freshly reinstalled.
+### JIRA connection settings in backups
+- The checkbox controls the **whole connection trio**: JIRA site URL, Atlassian e-mail,
+  and API token. It is unchecked by default. Because the API token is equivalent to a
+  password, treat any export that includes the trio like a password.
+- When the trio is omitted, import keeps the current URL, e-mail, and token together;
+  it never mixes individual fields from the file with saved credentials. A missing,
+  incomplete, rejected, or unreachable connection prevents the import from changing
+  settings.
+- An export containing connection settings can restore a fresh installation, but the
+  imported credentials must pass the live JIRA connection test first. Without them, set
+  up a working connection before importing.
+- Older format-v4 exports remain supported: if the old token checkbox was unchecked,
+  their URL and e-mail are treated as omitted connection settings and the current trio
+  is preserved.
 
 ### Sharing settings with a colleague
-Select the projects to share, then export **without** the token and send the file: your
-colleague imports it, adds their own email and their own API token, and starts with the
-selected teams, statuses, and global settings. The file format is validated on import
+Select the projects to share, then export **without** the JIRA connection settings. The
+recipient must first enter their own JIRA site URL, Atlassian e-mail, and API token, then
+import; Kanban Flow verifies that connection and preserves it while restoring the
+selected teams, statuses, and global settings. Alternatively, an export that includes
+credentials can be imported only if those credentials connect successfully to JIRA, and
+the file must be handled like a password. The file format is validated on import
 (`app`, `formatVersion`), statuses are cleaned up, and a foreign or corrupted file is
 rejected with a clear message. Until JIRA choices can be loaded, restored issue-type and
 workflow selections remain visible with an unverified notice instead of appearing empty.
@@ -433,9 +449,10 @@ from JIRA and are treated as untrusted: they are HTML-escaped before being inser
 the tables, as are ticket keys and links. Extension pages also run under an explicit
 `script-src 'self'` policy, so no inline or remote script can execute.
 
-**Exports.** The settings export excludes the API token unless you tick the box. The
-image and Markdown exports never contain the JIRA URL, e-mail or token. By default,
-ticket lists remain collapsed in image captures and the Markdown **Summary** level
+**Exports.** The settings export excludes the JIRA site URL, Atlassian e-mail, and API
+token unless you tick the connection-settings box; any such file must be treated like a
+password. The image and Markdown exports never contain the JIRA URL, e-mail or token. By
+default, ticket lists remain collapsed in image captures and the Markdown **Summary** level
 contains no ticket-level rows. The image *Include ticket lists* checkbox and Markdown
 **Analysis-ready** level are explicit opt-ins; use them only when all recipients may
 see those ticket keys, summaries, labels, assignees, statuses and dates. Markdown

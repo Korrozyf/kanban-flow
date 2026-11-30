@@ -142,13 +142,13 @@
         </div>
         <div class="field">
           <label class="inline">
-            <input id="includeToken" type="checkbox" />
-            Include the API token in the export
+            <input id="includeJiraConnection" type="checkbox" />
+            Include JIRA connection settings (site URL, Atlassian e-mail, and API token)
           </label>
           <small>
-            Unchecked by default: the token is a secret equivalent to a password.
-            Without it, everything else is restored and you just need to paste the token back in.
-            On import, a file without a token never deletes the one already saved.
+            Unchecked by default. The API token is a secret equivalent to a password, so treat
+            any export containing these three settings like a password. If they are omitted,
+            import requires a working JIRA connection already configured in this extension.
           </small>
         </div>
       </section>
@@ -378,6 +378,7 @@
     <script src="lib/store.js"></script>
     <script src="lib/update.js"></script>
     <script src="lib/jira.js"></script>
+    <script src="lib/import.js"></script>
     <script src="options.js"></script>
   </body>
 </html>

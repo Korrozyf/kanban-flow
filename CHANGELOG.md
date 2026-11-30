@@ -1,5 +1,40 @@
 # Changelog — Kanban Flow
 
+## 1.48.0
+
+### Include and verify JIRA connection settings in configuration backups
+
+- Replace the API-token-only export checkbox with an opt-in for the complete JIRA
+  connection trio: site URL, Atlassian e-mail, and API token. When unchecked, none of
+  these values are written to the export file.
+- Require a complete effective JIRA connection before importing. If the file omits the
+  trio, reuse the current one; if it includes the trio, use the imported one.
+- Test the effective connection against JIRA before applying or saving any imported
+  setting. Missing, incomplete, rejected, or unreachable connections leave the current
+  configuration unchanged and show a targeted error.
+- Continue to accept format-v4 exports; a legacy file with its token omitted is treated
+  as omitting the whole connection trio.
+- Add tests for connection inclusion, legacy-file compatibility, missing/partial
+  credentials, and commit-only-after-success import behavior; update backup guidance.
+- Also includes the previously unpublished 1.47.1 fixes for Cycle Time aggregation labels,
+  invalid Run resolution durations, sample-size reporting, and stale dashboard refreshes.
+
+## 1.47.1
+
+### Verify duration aggregates and keep their visuals current
+
+- Keep the configurable median/average choice scoped to weekly Cycle Time; the returned
+  weekly Lead Time series remains an arithmetic mean.
+- Label the selected Cycle Time statistic in the dashboard chart and Markdown exports.
+- Exclude missing, invalid, or negative created-to-closed durations from Run's average;
+  retain valid zero-hour durations and keep the sample count aligned with the mean.
+- Show current and comparison sample sizes for Run average resolution time in the dashboard
+  and Markdown export.
+- Clear stale results and export actions when a refresh cannot run, and ignore stale
+  overlapping analysis responses.
+- Add regression coverage for aggregation semantics, JIRA data edge cases, and render/export
+  labelling.
+
 ## 1.47.0
 
 ### Make settings backups reliable and selectable by project
