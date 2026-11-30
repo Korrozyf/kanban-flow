@@ -1,5 +1,25 @@
 # Changelog — Kanban Flow
 
+## 1.49.0
+
+### Keep period changes separate and make coverage explicit
+
+- Apply saves only analysis-period preferences and reloads the latest teams and JIRA
+  connection before analysis. Existing preferences and configuration backups still work.
+- Build delivery and closed Epic Lead Time queries include bounded resolution-date
+  candidates. A usable Done transition takes priority; the fallback requires a currently
+  Done issue and the final closing date must fall inside the loaded weeks.
+- Run reconstructs the resolution field at historical cut-offs. Unknown states are
+  reported and excluded from unresolved stock rather than treated as unset.
+- Weekly and monthly Run coverage report currently closed candidates without a reliable
+  date. No date or duration is invented, and these tickets do not enter dated closures.
+- Build counting windows follow local wall-clock time through daylight-saving changes.
+  Changelog pagination follows explicit non-final pages and flags stalled histories.
+- Pull requests, pushes to `main`, and release builds run regression tests and exercise
+  the actual packages in isolated browsers with simulated JIRA responses.
+- **Firefox asset:** the GitHub `.xpi` is unsigned and intended for temporary testing
+  through `about:debugging`. It does not install permanently in standard Firefox.
+
 ## 1.48.0
 
 ### Include and verify JIRA connection settings in configuration backups

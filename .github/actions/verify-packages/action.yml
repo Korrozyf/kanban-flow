@@ -1,0 +1,41 @@
+name: Verify browser packages
+description: Run regression tests, build the extension, and smoke-test the exact ZIP and XPI.
+runs:
+  using: composite
+  steps:
+    - name: Install Node
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      with:
+        node-version: '22'
+
+    - name: Test and build both packages
+      shell: bash
+      run: ./tools/build.sh
+
+    - name: Install Chrome for Testing and its matching driver
+      shell: bash
+      run: |
+        # The retail Chrome build no longer accepts --load-extension.
+        curl -fsSL --retry 3 https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json \
+          -o "$RUNNER_TEMP/chrome-for-testing.json"
+        for binary in chrome chromedriver; do
+          url=$(jq -er --arg binary "$binary" '.channels.Stable.downloads[$binary][] | select(.platform == "linux64").url' "$RUNNER_TEMP/chrome-for-testing.json")
+          [[ $url == https://storage.googleapis.com/chrome-for-testing-public/* ]]
+          curl -fsSL --retry 3 "$url" -o "$RUNNER_TEMP/$binary.zip"
+          unzip -oq "$RUNNER_TEMP/$binary.zip" -d "$RUNNER_TEMP"
+        done
+
+    - name: Smoke-test Chrome ZIP and Firefox XPI using simulated JIRA
+      shell: bash
+      run: |
+        version=$(node -p 'require("./manifest.json").version')
+        firefox=$(command -v firefox)
+        geckodriver=$(command -v geckodriver || true)
+        if [[ -z "$geckodriver" && -n "${GECKOWEBDRIVER:-}" ]]; then
+          geckodriver="$GECKOWEBDRIVER/geckodriver"
+        fi
+        test -x "$geckodriver"
+        python3 tools/smoke-package.py chrome "dist/kanban-flow-$version.zip" \
+          --binary "$RUNNER_TEMP/chrome-linux64/chrome" --driver "$RUNNER_TEMP/chromedriver-linux64/chromedriver"
+        python3 tools/smoke-package.py firefox "dist/kanban-flow-$version.xpi" \
+          --binary "$firefox" --driver "$geckodriver"

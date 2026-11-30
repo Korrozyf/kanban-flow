@@ -1,19 +1,12 @@
 name: Release
 
-# Triggered when a version tag is pushed (e.g. v1.24.2).
-# Builds the Chrome (.zip) and Firefox (.xpi) packages and creates the GitHub
-# release with both files attached.
-
 on:
   push:
-    tags:
-      - 'v*'
+    tags: ['v*']
   workflow_dispatch:
 
-# The release job needs write access only to create the GitHub release. All
-# third-party actions are pinned to immutable commit SHAs below.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -22,32 +15,56 @@ jobs:
     steps:
       - name: Check out the code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Install Node (syntax check)
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: '22'
+          persist-credentials: false
 
       - name: Verify that the tag matches the manifest
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           TAG="${GITHUB_REF_NAME#v}"
-          MANIFEST=$(grep -o '"version"[[:space:]]*:[[:space:]]*"[^"]*"' manifest.json | head -1 | sed 's/.*"\([0-9][^"]*\)"/\1/')
+          MANIFEST=$(python3 -c 'import json; print(json.load(open("manifest.json"))["version"])')
           echo "Tag: $TAG — manifest: $MANIFEST"
           if [ "$TAG" != "$MANIFEST" ]; then
             echo "::error::Tag v$TAG does not match version $MANIFEST in manifest.json"
             exit 1
           fi
 
-      - name: Build the packages
-        run: |
-          chmod +x tools/build.sh
-          ./tools/build.sh
+      - name: Verify browser packages
+        uses: ./.github/actions/verify-packages
+
+      - name: Keep the verified packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kanban-flow-packages
+          if-no-files-found: error
+          path: |
+            dist/*.zip
+            dist/*.xpi
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the release notes
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Retrieve the verified packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: kanban-flow-packages
+          path: dist
 
       - name: Extract the release notes from the CHANGELOG
-        if: startsWith(github.ref, 'refs/tags/v')
+        id: notes
         run: |
           VER="${GITHUB_REF_NAME#v}"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
           awk -v ver="$VER" '
             $0 == "## " ver { found=1; next }
             found && /^## / { exit }
@@ -56,21 +73,13 @@ jobs:
           if [ ! -s RELEASE_NOTES.md ]; then
             echo "See CHANGELOG.md for the detailed list of changes." > RELEASE_NOTES.md
           fi
-          cat RELEASE_NOTES.md
 
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           name: Kanban Flow ${{ github.ref_name }}
           body_path: RELEASE_NOTES.md
+          fail_on_unmatched_files: true
           files: |
-            dist/*.zip
-            dist/*.xpi
-
-      - name: Keep the packages (manual run)
-        if: "!startsWith(github.ref, 'refs/tags/v')"
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: kanban-flow-packages
-          path: dist/*
+            dist/kanban-flow-${{ steps.notes.outputs.version }}.zip
+            dist/kanban-flow-${{ steps.notes.outputs.version }}.xpi

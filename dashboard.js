@@ -120,6 +120,9 @@
       );
     }
     if (index === 0) notes.push("No previous loaded week is available for trend comparison.");
+    if (mode === "build" && r.deliveryIncompleteHistoryCount) {
+      notes.push(`${r.deliveryIncompleteHistoryCount} delivery candidate(s) had incomplete changelogs; closing dates may be affected.`);
+    }
     if (mode === "build" && r.committedHistoryIncompleteCount) {
       notes.push(`${r.committedHistoryIncompleteCount} committed-throughput candidate(s) were excluded because JIRA history was incomplete.`);
     }
@@ -127,9 +130,17 @@
       notes.push(`${r.committedMissingCreationDateCount} committed-throughput candidate(s) were excluded because their creation date was unavailable.`);
     }
     const snapshot = mode === "run" ? (r.snapshots || [])[index] : null;
-    if (mode === "run" && !r.weeks[index].current &&
-        (r.historicalDataIncomplete || (snapshot && snapshot.statusUnavailableCount))) {
-      notes.push("Some complete status histories could not be reconstructed; affected historical values are unavailable and excluded from reconstructed stocks.");
+    if (snapshot && snapshot.openStateUnavailableCount) {
+      notes.push(`${snapshot.openStateUnavailableCount} ticket(s) have unavailable status or resolution at the selected cut-off and are excluded from unresolved stock.`);
+    }
+    if (snapshot && snapshot.previousOpenStateUnavailableCount) {
+      notes.push(`${snapshot.previousOpenStateUnavailableCount} ticket(s) could not be classified at the previous unresolved-stock cut-off.`);
+    }
+    if (snapshot && r.incompleteHistoryCount) {
+      notes.push(`${r.incompleteHistoryCount} weekly candidate(s) had incomplete changelogs; historical states and closing-date counts may be affected.`);
+    }
+    if (snapshot && r.undatedClosureCount) {
+      notes.push(`${r.undatedClosureCount} currently closed weekly candidate(s) have no reliable closing date. They are excluded from dated weekly closures and average resolution time.`);
     }
     if (!r.weeks[index].current) {
       notes.push(`The key figures and ticket lists describe the historical week ${r.weeks[index].label}.`);
@@ -333,6 +344,9 @@
       : overview.closedIssueCount
         ? `${overview.closedAvailableCount}/${overview.closedIssueCount} matching Epic closures included · ${epicScopeNote}`
         : `No matching Epic closure in the observed period · ${epicScopeNote}`;
+    if (overview.closedIncompleteHistoryCount) {
+      note.append(` ${overview.closedIncompleteHistoryCount} Epic closure candidate(s) had incomplete changelogs; closing dates may be affected.`);
+    }
 
     const latestValue = $("leadLatestValue");
     const latestNote = $("leadLatestNote");
@@ -688,13 +702,15 @@
       const previousCutoff = monthly.previousMonthCutoff instanceof Date
         ? monthly.previousMonthCutoff : new Date(monthly.previousMonthCutoff);
       $("runMonthlyNote").textContent =
-        `Opened means tickets created; closed uses the latest Workflow end transition, then resolution date, ` +
-        `then now for a currently closed ticket with no reconstructable date. ` +
+        `Opened means tickets created; closed uses the latest Workflow end transition from complete history, then resolution date. ` +
         `Completed months compare full calendar months. ${currentMonth.label} ${monthly.year} ` +
         `is counted through ${currentCutoff.toLocaleString("en-GB")} and compared with ` +
         `${currentMonth.label} ${monthly.previousYear} through ` +
         `${previousCutoff.toLocaleString("en-GB")} (same elapsed duration, capped at month end). ` +
         `The JIRA project, Run labels, Issue types counted and Additional JQL filters apply.` +
+        (monthly.undatedClosureCount
+          ? ` ${monthly.undatedClosureCount} currently closed monthly candidate(s) have no reliable closing date and are excluded from dated monthly closures.`
+          : "") +
         (monthly.incompleteHistoryCount
           ? ` ${monthly.incompleteHistoryCount} monthly candidate(s) had incomplete changelogs; closing-date counts may be affected.`
           : "");
@@ -819,11 +835,7 @@
     closedBody.innerHTML = "";
     r.closedList.forEach((t) => {
       const tr = document.createElement("tr");
-      // Closing date = entry into a closing status (changelog) or
-      // resolution date; the ~ suffix flags an approximated date.
-      const closedTxt = t.closedAt
-        ? fmtDate(t.closedAt) + (t.closedAtApprox ? " ~" : "")
-        : "–";
+      const closedTxt = fmtDate(t.closedAt);
       tr.innerHTML =
         `<td><a href="${escapeHtml(t.url)}" target="_blank" rel="noopener">${escapeHtml(t.key)}</a></td>` +
         `<td>${escapeHtml(t.summary)}</td>` +
@@ -866,7 +878,8 @@
         `<td>${escapeHtml(historicalValue(t.priority, t.priorityAvailable, "–"))}</td>` +
         `<td>${fmtDate(t.created)}</td>` +
         ageCell(t.hoursToFirstComment) +
-        (t.hoursToResolution != null ? ageCell(t.hoursToResolution) : `<td>not resolved at cut-off</td>`);
+        (t.hoursToResolution != null ? ageCell(t.hoursToResolution)
+          : t.isResolvedAtCutoff === false ? `<td>not resolved at cut-off</td>` : `<td>unavailable</td>`);
       mpBody.appendChild(tr);
     });
     $("runMaxPrioCount").textContent = r.maxPriorityList.length;
@@ -1060,49 +1073,48 @@
     };
   }
 
-  async function applyPeriod(mode) {
+  function applyPeriod(mode) {
     const prefix = mode === "run" ? "run" : "build";
     const selected = document.querySelector(`input[name="${prefix}Period"]:checked`);
-    const startInput = $(`${prefix}StartDate`);
+    const startDate = $(`${prefix}StartDate`).value;
     const key = mode === "run" ? "runPeriodMode" : "buildPeriodMode";
-    cfg[key] = selected && selected.value === "complete" ? "complete" : "recent";
-    cfg.startDate = startInput ? startInput.value || "" : "";
-    syncStartDateInputs(cfg.startDate);
-    await JKDStore.saveConfig(cfg);
-    await runAnalysis();
+    const periodMode = selected && selected.value === "complete" ? "complete" : "recent";
+    const changes = {};
+    // Do not replay untouched values from a tab opened before an import.
+    if (periodMode !== cfg[key]) changes[key] = periodMode;
+    if (startDate !== cfg.startDate) changes.startDate = startDate;
+    return runAnalysis(changes);
   }
 
-  async function runAnalysis() {
+  async function runAnalysis(periodChanges) {
     const requestId = ++analysisRequestId;
-    const id = $("projectSelect").value;
-    if (!id) {
-      clearDashboard();
-      setStatus("Select a team to display its flow metrics.");
-      return;
-    }
-    const project = (cfg.projects || []).find((p) => p.id === id);
-    if (!project) {
-      clearDashboard();
-      setStatus("The selected team is no longer configured. Review the team list in Settings.", "error");
-      return;
-    }
-
-    if (!cfg.baseUrl || !cfg.email || !cfg.token) {
-      clearDashboard();
-      setStatus(
-        "Incomplete settings: fill in the JIRA URL, e-mail and API token in ⚙ Settings.",
-        "error"
-      );
-      return;
-    }
-
+    const select = $("projectSelect");
+    const id = select.value;
     clearDashboard();
-    setStatus(`Loading data for "${project.name}"…`, "loading");
+    setStatus("Loading current settings…", "loading");
     const reportProgress = (message) => {
       if (requestId === analysisRequestId) setStatus(message, "loading");
     };
 
     try {
+      if (periodChanges) await JKDStore.savePeriodPreferences(periodChanges);
+      const latest = await JKDStore.loadConfig();
+      if (requestId !== analysisRequestId) return;
+      cfg = latest;
+      populateProjects();
+      syncStartDateInputs(cfg.startDate);
+      const project = cfg.projects.find((p) => p.id === id);
+      if (!project) {
+        setStatus(id ? "The selected team is no longer configured. Select a team from the updated list."
+          : "Select a team to display its flow metrics.", id ? "error" : null);
+        return;
+      }
+      select.value = id;
+      if (!cfg.baseUrl || !cfg.email || !cfg.token) {
+        setStatus("Incomplete settings: fill in the JIRA URL, e-mail and API token in ⚙ Settings.", "error");
+        return;
+      }
+      reportProgress(`Loading data for "${project.name}"…`);
       const client = JKDJira.makeClient(cfg);
       const isRun = project.mode === "run";
       const r = isRun
@@ -1174,11 +1186,8 @@
       });
     });
 
-    $("projectSelect").addEventListener("change", runAnalysis);
-    $("refreshBtn").addEventListener("click", async () => {
-      cfg = await JKDStore.loadConfig();
-      runAnalysis();
-    });
+    $("projectSelect").addEventListener("change", () => runAnalysis());
+    $("refreshBtn").addEventListener("click", () => runAnalysis());
     $("exportBtn").addEventListener("click", exportImage);
     $("markdownDownloadBtn").addEventListener("click", downloadMarkdown);
     $("markdownCopyBtn").addEventListener("click", copyMarkdown);

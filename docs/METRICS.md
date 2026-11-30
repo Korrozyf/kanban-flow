@@ -79,8 +79,15 @@ and sufficient JIRA permissions.
 | Committed — day / Start time / End time | `engageDay`, `engageStart`, `engageEnd` | Window in which a ticket must be in a configured Waiting or Work in progress status to count as *committed*. Workflow end is excluded. Start inclusive, end exclusive. Default Monday 00:00 → Monday 12:00. |
 | Additions / removals — day / start & end | `churnStartDay`, `churnStartTime`, `churnEndDay`, `churnEndTime` | Window in which board additions and moves back to backlog are counted. Default Monday 12:00 → Saturday 00:00 (i.e. end of Friday). |
 
-Counting windows are stored as an **offset from Monday 00:00** of each week and
-re-anchored week by week, so they follow the week, not a fixed timestamp.
+The dashboard stores period preferences in `jkd_period_preferences`, separate from
+`jkd_config`. Existing values in `jkd_config` are the fallback; Apply writes only the
+period key and reloads the latest settings before making JIRA requests. A settings backup
+still carries the period values.
+
+Counting windows are nominal **offsets from Monday 00:00**. Each boundary is rebuilt
+as a local calendar day and wall-clock time, not an elapsed-hour offset. On daylight-saving
+change days, an ambiguous time uses its first occurrence and a nonexistent time moves
+forward by the size of the gap.
 
 ### Per-team settings (section 3)
 
@@ -119,7 +126,7 @@ your site's REST API v3.
 | --- | --- | --- | --- |
 | `/rest/api/3/myself` | GET | *Test connection* button | Credential check. |
 | `/rest/api/3/search/jql` | POST | Every analysis | Ticket search, paginated with `nextPageToken`, 100 issues per page (up to 100 pages), `expand: "changelog"`. Run sends separate weekly and monthly candidate searches; overlapping issue keys share one full-changelog fetch. If the optional monthly search fails or reaches the page cap, weekly Run results still render and the monthly chart is marked unavailable. |
-| `/rest/api/3/issue/{key}/changelog` | GET | Fallback | Only when the changelog embedded in the search result is **truncated** (`total > histories.length`). Paginated. |
+| `/rest/api/3/issue/{key}/changelog` | GET | Fallback | Requested when embedded history is missing, truncated, or cannot be confirmed as complete. Pages are requested by `startAt`; explicit `isLast: false` keeps pagination going even without `total`. A stalled, contradictory, or over-limit response marks the history incomplete. |
 | `/rest/api/3/priority` | GET | Run analysis | Real priority order of your site, used to sort ticket lists. Falls back to a built-in order if unavailable. |
 | `/rest/api/3/issue/{key}/comment?maxResults=1&orderBy=created` | GET | Run analysis | Date of the **first comment**, one call per highest-priority ticket. |
 | `/rest/api/3/field` | GET | Build analysis | Story points field detection, only when the option is on and no field id is configured. |
@@ -168,24 +175,22 @@ its status-transition and current-Done fallback branches.
 
 ### 4.1 Build — delivered tickets (`buildJql`)
 
-With "Done" statuses configured:
+The query combines one transition branch per JIRA Done status with a bounded
+resolution-date branch:
 
 ```jql
 project = "KEY"
-  AND status CHANGED TO ("Done", "Closed") AFTER "W0" BEFORE "Wn"
+  AND (   status CHANGED TO "Done" DURING ("W0", "Wn")
+       OR status CHANGED TO "Closed" DURING ("W0", "Wn")
+       OR (resolutiondate >= "W0" AND resolutiondate < "Wn") )
   TYPES EXTRA
 ORDER BY updated DESC
 ```
 
-Without them, a degraded fallback is used:
-
-```jql
-project = "KEY"
-  AND statusCategory = Done
-  AND resolutiondate >= "W0" AND resolutiondate < "Wn"
-  TYPES EXTRA
-ORDER BY updated DESC
-```
+If no Done status names are available, only the date branch is sent. JIRA returns
+candidates, not closure counts. A ticket is assigned to at most one week after checking
+its issue type and the canonical closing date (§6.0). The resolution-date branch is
+only a fallback for a currently Done ticket with no usable Done transition.
 
 Feeds: delivered throughput, delivered story points, weekly cycle-time values, and
 completed tickets in the selected team scope. The Epic-only Lead Time overview uses the
@@ -233,6 +238,7 @@ project = "KEY"
   AND created < "Wn"
   AND (   resolution IS EMPTY
        OR resolutiondate >= "W0"
+       OR (resolution IS NOT EMPTY AND resolutiondate IS EMPTY)
        OR status CHANGED TO ("Done", "Closed") AFTER "W0" )
   TYPES EXTRA
 ORDER BY created ASC
@@ -245,7 +251,8 @@ transition (`AFTER W0`) branches are candidate prefilters with no JQL upper even
 bound; exact weekly counts are filtered locally against each selected week's half-open
 bounds. The `resolution IS EMPTY` branch has no historical lower bound, because tickets
 created before the displayed range may still contribute to an open-ticket snapshot. The
-monthly search is independent (§4.5); its earlier start does not widen this weekly query.
+branch for a set resolution with no date retrieves otherwise undated closed candidates
+for coverage. The monthly search is independent (§4.5); its earlier start does not widen this weekly query.
 
 ### 4.5 Run — monthly opened / closed (`buildRunMonthlyJql`)
 
@@ -258,6 +265,7 @@ the full candidate search is not date-bounded because of the fallback branch bel
 project = "KEY"
   AND (   (created >= "M0" AND created < "M1")
        OR (resolutiondate >= "M0" AND resolutiondate < "M1")
+       OR (resolution IS NOT EMPTY AND resolutiondate IS EMPTY)
        OR status CHANGED TO ("Done", "Closed") AFTER "day before M0" BEFORE "day after M1"
        OR (resolution IS EMPTY AND status IN ("Done", "Closed")) )
   AND labels IN ("run", "support")
@@ -268,11 +276,11 @@ ORDER BY created ASC
 The creation and resolution-date branches are bounded to `[M0, M1)`. The status-change
 branch is widened by one calendar day on each side as a candidate pre-filter so
 exact-midnight closures are not lost to JQL's `AFTER` / `BEFORE` semantics; local month
-buckets enforce the precise half-open bounds. The final branch,
-`(resolution IS EMPTY AND status IN (<configured closing statuses>))`, is intentionally
-unbounded by date: it retrieves tickets currently in a closing status with no resolution,
-so a ticket with no usable closing transition can use the Run fallback `closedAt = now`.
-When no closing statuses are configured, both status-dependent branches are omitted.
+buckets enforce the precise half-open bounds. The undated candidate branches are
+intentionally unbounded: they include tickets with a set resolution but no date, and
+current closing-status tickets with no resolution. These branches allow coverage to be
+reported without putting undated closures into a month. When no closing statuses are
+configured, both status-dependent branches are omitted.
 
 The query uses the configured project, Run labels, selected **Issue types counted**, and
 **Additional JQL**; unlike the Epic queries, it does not bypass the shared team scope.
@@ -337,12 +345,15 @@ horizontally scrollable and keyboard focusable.
 
 For each ticket returned by §4.1, `computeIssueDates()` derives:
 
-- **End date** = date of the **last** transition **into** one of your "Done" statuses,
-  read from the changelog. If the changelog has none, `resolutiondate` is used. A ticket
-  with no end date is skipped entirely.
-- **Start date** = date of the **first** transition into one of your "In progress"
-  statuses. If there is none, the creation date is used instead and the ticket is
-  flagged `*` in the list (cycle time then equals lead time).
+- **End date** = date of the **last usable transition into a JIRA Done-category status**.
+  Saved Workflow end names are a compatibility fallback for missing status metadata.
+  Only if there is no usable transition can a currently Done ticket use a valid
+  `resolutiondate`. A non-Done ticket cannot use the date alone. An observed Done
+  transition retains priority even if the ticket later reopened or the transition is
+  outside the loaded weeks. Tickets without a canonical date are skipped. Build and the
+  closed Epic overview report incomplete changelogs because the last transition may be missing.
+- **Start date** = first entry into the separately configured Lead or Cycle start status.
+  If no start is configured, the creation date is used (see §6.5 for Lead fallbacks).
 - **Creation date** = JIRA `created`.
 - **Clamping**: in Complete, creation/start dates earlier than the configured start
   date are pulled forward to it. In Last weeks, the clamp is the earlier of a valid
@@ -499,17 +510,9 @@ of a weekly chart: latest Epic closure, arithmetic mean Lead Time for Epics clos
 observed period, and growing Lead Time for currently open Epics. The average is
 independent of the configurable median/average setting used for weekly Cycle Time.
 
-Closed Epics are queried with `buildLeadEpicJql`:
-
-```jql
-project = "KEY"
-  AND status CHANGED TO ("Done", "Closed") AFTER "W0" BEFORE "Wn"
-  AND issuetype = "Epic"
-ORDER BY updated DESC
-```
-
-When no Done status names are available, the query falls back to `statusCategory = Done`
-and a bounded `resolutiondate` range. The open-Epic query uses `buildLeadEpicOpenJql`:
+Closed Epics are queried with `buildLeadEpicJql`. It uses the same bounded candidate
+branches as §4.1 and the same closing-date precedence (§6.0), with `issuetype = "Epic"`
+in place of `TYPES EXTRA`. The open-Epic query uses `buildLeadEpicOpenJql`:
 
 ```jql
 project = "KEY"
@@ -540,17 +543,22 @@ Cycle dots apply only to actual durations: green ≤ 2 days, amber 2–4 days, r
 For every ticket returned by §4.4:
 
 - **Closing date** (`closedAt`), in order of preference:
-  1. date of the **last transition into one of the closing statuses**, read from the
-     changelog — this is what allows a `Cancelled` ticket with no resolution to be dated
-     correctly;
-  2. `resolutiondate`;
-  3. *now*, as a last resort, flagged with `~` in the "Closed on" column.
-- **Open** = not resolved **and** not in a closing status.
-- **Unplanned** = open **and** in one of the run "Backlog" statuses.
-- For each loaded week, the cut-off is its exclusive end for a past week, or `now` for
-  the true current week. Status, backlog membership, assignee and priority are rewound
-  from the changelog at that cut-off. If a complete value cannot be reconstructed, it
-  is marked unavailable and never replaced silently with today's value.
+  1. date of the **last transition into one of the closing statuses** from complete
+     history — this allows a `Cancelled` ticket without a resolution to be dated;
+  2. a valid `resolutiondate`.
+- **Open** = resolution known to be unset **and** status known not to be a closing status.
+  Either positive closure signal is enough to rule out an issue from unresolved stock.
+- **Unplanned** = open **and** in one of the Run Backlog statuses.
+- For a past week, reconstruct state immediately before the exclusive Monday boundary;
+  for the current week, use the authoritative current status and resolution field.
+  Historical resolution is read from the surrounding resolution changes (`from` / `to`
+  IDs, or display strings when IDs are omitted). An explicit null is unset; an omitted
+  value, a contradictory interval, or incomplete history is not evidence of an unset
+  resolution. With no recorded resolution changes, a known current unset value can be
+  carried back through complete history; a dated current resolution establishes a
+  resolved state no earlier than its date. Unclassifiable issues are flagged separately.
+  Historical status, backlog membership, assignee and priority are also reconstructed
+  from history when available, not silently replaced with current data.
 - **Age since created** uses the cut-off. JIRA's current `updated` field cannot be
   rewound reliably, so **since last activity** is unavailable for historical cut-offs.
 
@@ -600,7 +608,11 @@ prevCut  = min(previous week start + elapsed, previous week end)
 closedPrevSameElapsed = count( tickets | closing date ∈ [previous week start, prevCut[ )
 ```
 
-The full previous week total is still shown in the card note. Trend: more is better.
+The full previous week total is still shown in the card note. Currently closed candidates
+without either reliable date are reported once for the loaded weekly scope, not assigned
+to a week. They are omitted from the dated list, weekly counts, and average resolution
+time. This separate coverage count is displayed on the dashboard and in Markdown.
+Trend: more is better.
 
 **List**: tickets closed **within the reference week only**, sorted by priority
 descending then closing date descending, with the `created → closed` duration and the
@@ -641,9 +653,10 @@ selected Issue types counted and Additional JQL—as the weekly statistics, but 
 independent monthly candidate search in §4.5; it does not widen the weekly search. Its
 date-bounded branches span `M0`
 (January 1 of the previous year) to `M1` (the first day of the next month); the closing-
-status pre-filter is widened by a calendar day on each side, and the currently-Done/no-
-resolution fallback remains intentionally unbounded. The current month's displayed values
-are bounded at `now`; future dates are not counted.
+status pre-filter is widened by a calendar day on each side. Undated closure candidates
+are included for a separate monthly coverage count in the dashboard and Markdown; no
+month is assigned to them. The current month's dated values are bounded at `now`; future
+dates are not counted.
 
 ### 7.5 Creations per day
 
@@ -690,10 +703,12 @@ ascending. For each of them:
 
 ```
 hoursToFirstComment = first comment date − creation date     (one API call per ticket)
-hoursToResolution   = resolution date    − creation date     ("unresolved" if none)
+hoursToResolution   = known resolution-setting date at cut-off − creation date
 ```
 
-Negative durations (data anomalies) are discarded. Both delays use the age colour code.
+Negative durations (data anomalies) are discarded. An unset resolution is shown as not
+resolved; a known resolution with no trustworthy date or an unknown resolution state is
+shown as unavailable. Both valid delays use the age colour code.
 
 ---
 

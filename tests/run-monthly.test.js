@@ -88,6 +88,7 @@ test("monthly Run JQL uses month bounds and preserves all configured team filter
   assert.match(jql, /created >= "2025-01-01" AND created < "2026-12-01"/);
   assert.match(jql, /resolutiondate >= "2025-01-01" AND resolutiondate < "2026-12-01"/);
   assert.match(jql, /status CHANGED TO \("Done", "Cancelled"\) AFTER "2024-12-31" BEFORE "2026-12-02"/);
+  assert.match(jql, /resolution IS NOT EMPTY AND resolutiondate IS EMPTY/);
   assert.match(jql, /resolution IS EMPTY AND status IN \("Done", "Cancelled"\)/);
   assert.match(jql, /issuetype IN \("Bug"\)/);
   assert.match(jql, /assignee = "account-id-123"/);
@@ -136,7 +137,7 @@ test("Run Markdown summary includes monthly counts without ticket details", () =
       trends: { open: { direction: "na" }, close: { direction: "na" }, created: { direction: "na" }, resolution: { direction: "na" } },
       isCurrent: false,
       cutoff: new Date(2026, 2, 8),
-      statusUnavailableCount: 0,
+      openStateUnavailableCount: 0,
       createdPerDayCurrent: [3],
       createdPerDayPrev: null,
     }],

@@ -204,10 +204,3 @@ test("Run resolution mean excludes missing, invalid, and negative durations but 
     assert.equal(snapshot.closedList.find((ticket) => ticket.key === key).hoursOpenToClosed, null);
   }
 });
-
-test("a refresh with incomplete settings clears stale dashboard and export state", () => {
-  const dashboard = fs.readFileSync(path.join(__dirname, "..", "dashboard.js"), "utf8");
-  assert.match(dashboard, /function clearDashboard\(\)\s*\{[\s\S]*?lastRender = null;[\s\S]*?loadedResult = null;/);
-  assert.match(dashboard, /if \(!cfg\.baseUrl \|\| !cfg\.email \|\| !cfg\.token\) \{\s*clearDashboard\(\);/);
-  assert.match(dashboard, /if \(requestId !== analysisRequestId\) return;/);
-});

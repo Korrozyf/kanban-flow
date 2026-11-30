@@ -4,10 +4,12 @@
   const $ = (id) => document.getElementById(id);
   let projectRowSeq = 0;
   const durationState = new WeakMap();
-  // Analysis-period controls live on the dashboard; Settings preserves their
-  // choices and shared start date when saving other configuration.
-  let periodPrefs = { buildPeriodMode: "recent", runPeriodMode: "recent" };
-  let analysisStartDate = "";
+  let savedSettings = null;
+  const settingsSnapshot = (cfg) => JSON.stringify(JKDStore.settingsWithoutPeriod(cfg));
+
+  function withLatestPeriod(draft, { startDate, buildPeriodMode, runPeriodMode }) {
+    return Object.assign(draft, { startDate, buildPeriodMode, runPeriodMode });
+  }
 
   function parseList(str) {
     return String(str || "")
@@ -978,9 +980,6 @@
       baseUrl: JKDJira.normalizeBaseUrl($("baseUrl").value),
       email: $("email").value.trim(),
       token: $("token").value,
-      startDate: analysisStartDate,
-      buildPeriodMode: periodPrefs.buildPeriodMode,
-      runPeriodMode: periodPrefs.runPeriodMode,
       aggregate: $("aggregate").value,
       stableThresholdPct: Number.isFinite(thresholdValue)
         ? Math.max(0, Math.min(100, Math.trunc(thresholdValue)))
@@ -1120,7 +1119,11 @@
     if (showValidationErrors(validation)) return;
     try {
       const cfg = collectConfig();
+      if (settingsSnapshot(await JKDStore.loadConfig()) !== savedSettings) {
+        throw new Error("Settings changed in another tab. Reload Settings before saving.");
+      }
       await JKDStore.saveConfig(cfg);
+      savedSettings = settingsSnapshot(await JKDStore.loadConfig());
       res.className = "test-result ok";
       res.setAttribute("role", "status");
       res.setAttribute("aria-live", "polite");
@@ -1138,14 +1141,9 @@
 
   /* Fills the form from a config (init and import). */
   function applyConfig(cfg) {
-    periodPrefs = {
-      buildPeriodMode: cfg.buildPeriodMode === "complete" ? "complete" : "recent",
-      runPeriodMode: cfg.runPeriodMode === "complete" ? "complete" : "recent",
-    };
     $("baseUrl").value = cfg.baseUrl || "";
     $("email").value = cfg.email || "";
     $("token").value = cfg.token || "";
-    analysisStartDate = cfg.startDate || cfg.macrocycleStart || "";
     $("aggregate").value = cfg.aggregate || "median";
     $("threshold").value = cfg.stableThresholdPct != null ? cfg.stableThresholdPct : 10;
     fillDaySelects();
@@ -1172,11 +1170,18 @@
   }
 
   /* Export: downloads current global settings and the selected projects. */
-  function exportConfig() {
+  async function exportConfig() {
+    let latest;
+    try { latest = await JKDStore.loadConfig(); }
+    catch (error) { backupMsg(`✗ Could not read current settings: ${error.message}`, "err"); return; }
+    if (settingsSnapshot(latest) !== savedSettings) {
+      backupMsg("Settings changed in another tab. Reopen or reload Settings before exporting projects.", "err");
+      return;
+    }
     const includeJiraConnection = $("includeJiraConnection").checked;
     const projectIds = Array.from($("exportProjectList").querySelectorAll("[data-export-project-id]:checked"))
       .map((input) => input.value);
-    const payload = JKDStore.buildExport(collectConfig(), { includeJiraConnection, projectIds });
+    const payload = JKDStore.buildExport(withLatestPeriod(collectConfig(), latest), { includeJiraConnection, projectIds });
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const stamp = new Date().toISOString().slice(0, 10);
@@ -1200,7 +1205,8 @@
     if (!file) return;
     try {
       const text = await file.text();
-      const current = collectConfig();
+      const latest = await JKDStore.loadConfig();
+      const current = withLatestPeriod(collectConfig(), latest);
       const { config, warnings } = JKDStore.parseImport(text, current);
       const nb = config.projects.length;
       const ok = window.confirm(
@@ -1216,8 +1222,10 @@
         config,
         (candidate) => JKDJira.makeClient(candidate).testConnection(),
         async (candidate) => {
-          await JKDStore.saveConfig(candidate);
-          applyConfig(candidate);
+          await JKDStore.saveImportedConfig(candidate);
+          const saved = await JKDStore.loadConfig();
+          savedSettings = settingsSnapshot(saved);
+          applyConfig(saved);
         }
       );
       const suffix = warnings.length ? " — " + warnings.join(" ") : "";
@@ -1332,6 +1340,7 @@
 
   async function init() {
     const cfg = await JKDStore.loadConfig();
+    savedSettings = settingsSnapshot(cfg);
     applyConfig(cfg);
 
     $("addProjectBtn").addEventListener("click", () => addProjectRow());

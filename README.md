@@ -30,7 +30,9 @@ open an issue if something looks wrong.
   - **Since start date** loads up to the first **52 weeks** from the shared Start date.
     The date stays synchronised between Build and Run. With no Start date, it falls
     back to Last weeks.
-  - Each mode remembers its own choice. After loading, the final week is selected.
+  - Each mode remembers its own choice. **Apply** saves only period preferences and
+    re-reads the latest teams and JIRA connection. If another tab removed the selected
+    team, choose one from the updated list. After loading, the final week is selected.
   - A **Week's KPIs** selector updates KPI cards, trends and ticket lists locally,
     with no new JIRA request. Its trend compares it to the preceding loaded week;
     the first loaded week has no comparison.
@@ -138,7 +140,7 @@ Build metrics use weekly completed-ticket windows unless a row states otherwise:
 
 | Metric | Calculation |
 |--------------|--------|
-| **Delivered throughput** | Number of tickets entering a "Done" status during the week (Mon→Sun). |
+| **Delivered throughput** | Number of tickets whose canonical closure falls in the week (Mon→Sun): the last Done entry, or a valid resolution date for a currently Done ticket without a usable Done transition. |
 | **Committed throughput** | Number of tickets **in a Waiting or Work in progress status** during the configured Committed counting window (default Monday 00:00→12:00). Scoped by JIRA project key, Additional JQL, and selected Issue types counted; Workflow end and Backlog are excluded. Day/start/end are checked against the changelog with an inclusive start and exclusive end. A carryover can count once in every week it remains in an eligible status. |
 | **Added to board** | Number of tickets **placed in a board status** (from any other status) during the **"additions / removals" counting window** (default Monday 12:00 → end of Friday, configurable) of the same week (scope added mid-week). |
 | **Moved back to backlog** | Number of tickets **placed in a "Backlog" / "To do" status** (from any other status) during the same **"additions / removals" counting window** (default Monday 12:00 → end of Friday, configurable). |
@@ -146,7 +148,12 @@ Build metrics use weekly completed-ticket windows unless a row states otherwise:
 | **Lead time**  | Epic-specific indicators: latest Epic closure, mean Lead Time of Epics closed in the observed period, and growing mean for currently open Epics. Dedicated project + Epic queries intentionally ignore project-level Additional JQL and Issue types counted; the separate Lead Time issue-type selection and duration settings still apply. The configured start status is included, Done intervals are excluded, and the enabled fallback applies from creation when the start is not reached. |
 | **Cycle time** | For matching issue types, time from the independently configured Cycle start status (included) to the final Done boundary (excluded), counting only non-Done intervals. With no Cycle start selected, it is elapsed time from issue creation to the closing boundary; the Workflow status setup does not supply a start. |
 
-- **End date** = the last transition into a status whose JIRA `statusCategory` is `Done`; saved Done names remain a compatibility fallback when workflow metadata cannot be loaded.
+- **End date** = the last usable transition into a JIRA Done-category status. When
+  no such transition is available, Build delivery and the closed Epic overview use the
+  resolution date only if the ticket is currently Done. Saved Done names remain a
+  compatibility fallback when workflow metadata is unavailable.
+- Build counting windows use the browser's local clock, so a Sunday 09:00 start
+  stays at 09:00 on daylight-saving change days.
 - **Per-team duration settings** are configured separately for Lead Time and Cycle Time. Project issue types and workflow statuses load automatically from the project's Issue Type Scheme and `/project/{key}/statuses`; start-status choices are intersected across the selected types. An empty type list means all project types.
 - When a start status is selected, it is included; time before it is ignored, and time in Done-category statuses is excluded. Reopened work contributes again after re-entry into a non-Done status. A Cycle Time with no selected start uses elapsed time from creation to the closing boundary.
 - A ticket that does not reach the selected start status uses the enabled Lead fallback: all common non-Done status intervals are summed from creation to the final Done entry. This applies to every selected Lead issue type and is enabled by default. If disabled, or if the required common status history cannot be reconstructed, the Lead value is marked unavailable. Cycle Time keeps its explicit-start behavior and does not use this fallback.
@@ -187,16 +194,17 @@ selected reference week without presenting a historical selection as current. Me
   configured once per team and shared by Build and Run. Workflow end statuses close Run
   tickets even without a resolution; Build continues to use JIRA's green Done category
   when available, with the configured names as a compatibility fallback.
-- The **closing date** is read from the **changelog** (last entry into a closing
-  status); failing that, the resolution date; as a last resort, "now", flagged with a
-  `~` in the "Closed on" column. This is what makes it possible to correctly date a
-  ticket closed without a resolution (e.g. `Cancelled`).
+- The **closing date** is the last entry into a closing status from a complete
+  changelog (including cases such as `Cancelled`), or the JIRA resolution date if that
+  transition is unavailable. Currently closed candidates without a reliable date are
+  reported separately in weekly and monthly coverage. They do not enter dated closure
+  counts or the average resolution time. The dashboard and Markdown show the exclusions.
 - The shared **Backlog statuses** distinguish unplanned open Run tickets from those
   taken on the board, and define Build's moves-back-to-backlog signal. Historical
-  status, backlog membership, assignee and priority are
-  reconstructed from complete changelogs. If JIRA cannot supply a complete history,
-  the dashboard says **unavailable** rather than silently substituting today's value;
-  affected tickets are excluded from reconstructed historical stocks.
+  stock uses the status **and** the resolution field at the cut-off: resolution can be
+  set and later cleared on reopening. Unknown values are not treated as unset; tickets
+  that cannot be classified are reported separately and excluded from unresolved stock.
+  Historical assignee and priority are also reconstructed when available.
 - Trends compare the **selected reference week** to the **previous loaded week**. For
   the current incomplete week, created/closed/resolution comparisons use the same
   elapsed duration in the previous week. The Run **Unresolved tickets** KPI compares stocks
@@ -209,10 +217,9 @@ selected reference week without presenting a historical selection as current. Me
   Additional JQL scope as weekly statistics, through a separate candidate query. Its
   creation/resolution branches use `[January 1 of the previous year, first day of the
   next month)`; the closing-transition prefilter is widened by one calendar day at
-  each end. An intentionally unbounded fallback also retrieves tickets currently in a
-  configured Done status with `resolution IS EMPTY`, so a ticket without a usable closing
-  transition can be dated closed at `now`. In a broad scope, many such tickets can make
-  the monthly candidate query hit JIRA's 100-page cap. If that happens, the monthly chart
+  each end. The query also retrieves currently closed tickets without a resolution date
+  so the monthly coverage can show them without assigning them to a month. In a broad
+  scope, this can make the monthly candidate query hit JIRA's 100-page cap. If that happens, the monthly chart
   is marked unavailable while weekly Run results remain available.
 - The first comment is read via `GET /rest/api/3/issue/{key}/comment` (sorted by date).
 
@@ -333,7 +340,9 @@ stores — see [docs/PUBLICATION.md](docs/PUBLICATION.md).
 ## Updating the extension without re-entering anything
 
 Settings (JIRA connection, teams, statuses) are stored **in the browser** via
-`chrome.storage.local`. They are lost if the extension is removed and reinstalled —
+`chrome.storage.local`. Dashboard period preferences use a separate storage key but
+remain part of a settings backup. If settings change in another tab, reload Settings
+before exporting from an older tab. Settings are lost if the extension is removed and reinstalled —
 and always on a **temporary Firefox add-on**, wiped on every restart. Hence the
 export/import feature.
 
@@ -518,7 +527,7 @@ When reporting a bug, never paste your token.
   `background.service_worker`; Firefox uses `background.scripts`. The two incompatible
   background declarations are never shipped together.
 - JIRA API: modern endpoint `POST /rest/api/3/search/jql` (`nextPageToken` pagination),
-  + `/rest/api/3/issue/{key}/changelog` as a fallback if the changelog is truncated,
+  + `/rest/api/3/issue/{key}/changelog` if the embedded history is missing, truncated, or unverified; stalled pagination is reported as incomplete,
   `GET /rest/api/3/priority` (site priority order), `GET /rest/api/3/field` (story
   points field detection), `GET /rest/api/3/issue/{key}/comment` (first comment,
   Run mode), `GET /rest/api/3/project/{key}` (issue types) and

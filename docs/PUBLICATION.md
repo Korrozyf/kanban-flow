@@ -17,7 +17,7 @@ Chrome receives only `background.service_worker`, while Firefox receives only
 # 1. Make the changes, then bump the version
 #    → manifest.json ("version") AND CHANGELOG.md (new "## x.y.z" section)
 
-# 2. Check that the package builds
+# 2. Run the Node regression suite and build both packages
 ./tools/build.sh
 
 # 3. Commit
@@ -33,11 +33,22 @@ git push origin v1.25.0
 The `.github/workflows/release.yml` workflow then takes over:
 
 1. it **refuses** to publish if the tag does not match the manifest version;
-2. it syntax-checks every JS file;
-3. it builds `kanban-flow-<version>.zip` with a Chrome manifest and `.xpi` with a
-   Firefox manifest, validating that incompatible background keys are never mixed;
-4. it creates the **GitHub release** with the notes extracted from the matching section of
-   `CHANGELOG.md` and both packages attached.
+2. it runs the dependency-free Node regression suite and builds the ZIP and XPI;
+3. it checks the packaged manifests and runs a browser smoke test against those exact
+   archives: unpacked Chrome ZIP and temporarily installed Firefox XPI. It verifies
+   startup and exercises the concurrent Settings import → dashboard Apply → Markdown
+   flow with simulated JIRA responses in fresh profiles;
+4. only after the build and smoke tests pass, a job with release write access publishes
+   those same archives and the notes from the matching section of `CHANGELOG.md`.
+
+The read-only **Checks** workflow runs the same gate on pull requests and on pushes to
+`main`. For local browser verification, use matching browser and WebDriver binaries:
+
+```bash
+version=$(node -p 'require("./manifest.json").version')
+python3 tools/smoke-package.py chrome "dist/kanban-flow-$version.zip" --binary /path/to/chrome-for-testing --driver /path/to/chromedriver
+python3 tools/smoke-package.py firefox "dist/kanban-flow-$version.xpi" --binary /path/to/firefox --driver /path/to/geckodriver
+```
 
 If several local versions have accumulated since the last public release, keep their
 individual entries in `CHANGELOG.md` and add a concise **Cumulative highlights since the
@@ -60,7 +71,9 @@ the three scenarios, from the simplest to the most comfortable for the user.
 
 ### Scenario A — GitHub only (current state, no account needed)
 
-- The user downloads the package and installs it (see `docs/INSTALLATION.md`).
+- The user downloads the package (see `docs/INSTALLATION.md`). The `.xpi` produced
+  by GitHub Actions is **unsigned, for temporary testing only**. Install it through
+  `about:debugging`; standard Firefox requires a Mozilla signature for a permanent add-on.
 - Updating = download again + reload. Settings are preserved in Chrome.
 - They can subscribe to releases (**Watch → Releases**) to be notified.
 

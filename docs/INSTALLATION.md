@@ -46,7 +46,7 @@ Two cases, depending on how the version was published.
 1. Open the `.xpi` file from Firefox (drag it into a window, or press `Ctrl+O`).
 2. Confirm the installation. The extension is **permanent** and updates itself.
 
-**b) The `.xpi` is not signed** — temporary installation, valid until Firefox is closed:
+**b) The GitHub release `.xpi` is unsigned** — temporary testing only, valid until Firefox is closed:
 
 1. Open `about:debugging#/runtime/this-firefox`.
 2. **Load Temporary Add-on…** then select the `.xpi`.

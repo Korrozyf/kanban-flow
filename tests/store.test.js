@@ -4,11 +4,11 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function loadStore() {
+function loadStore(local = {}) {
   const context = vm.createContext({
     chrome: {
       runtime: { getManifest: () => ({ version: "1.47.0" }) },
-      storage: { local: {} },
+      storage: { local },
     },
     crypto: { randomUUID: () => "generated-id" },
   });
@@ -95,6 +95,51 @@ const completeConfig = {
     },
   ],
 };
+
+const configKey = "jkd_config";
+const periodKey = "jkd_period_preferences";
+
+function stored(initial) {
+  const values = structuredClone(initial);
+  const writes = [];
+  const store = loadStore({
+    async get(keys) {
+      return Object.fromEntries([keys].flat().map((key) => [key, structuredClone(values[key])]));
+    },
+    async set(changes) {
+      writes.push(Object.keys(changes));
+      Object.assign(values, structuredClone(changes));
+    },
+  });
+  return { values, writes, store };
+}
+
+test("legacy period preferences are readable until Apply writes only the dedicated key", async () => {
+  const legacy = { ...completeConfig, macrocycleStart: completeConfig.startDate };
+  delete legacy.startDate;
+  const { values, writes, store } = stored({ [configKey]: legacy });
+  assert.equal((await store.loadConfig()).startDate, "2024-01-08");
+  await store.savePeriodPreferences({ startDate: "", runPeriodMode: "complete", token: "ignored" });
+  assert.deepEqual(writes, [[periodKey]]);
+  assert.deepEqual(values[configKey], legacy);
+  assert.deepEqual(values[periodKey], { startDate: "", buildPeriodMode: "complete", runPeriodMode: "complete" });
+  assert.equal((await store.loadConfig()).startDate, "");
+});
+
+test("import restores both parts while stale Settings drafts cannot roll back period preferences", async () => {
+  const { values, writes, store } = stored({ [configKey]: completeConfig });
+  const stale = await store.loadConfig();
+  await store.saveConfig(stale);
+  assert.equal((await store.loadConfig()).startDate, completeConfig.startDate);
+  await store.saveImportedConfig({ ...completeConfig, startDate: "2026-11-16", runPeriodMode: "complete" });
+  await store.saveConfig(stale);
+  assert.deepEqual(writes, [[configKey], [configKey, periodKey], [configKey]]);
+  assert.equal(Object.hasOwn(values[configKey], "startDate"), false);
+  const effective = await store.loadConfig();
+  assert.equal(effective.startDate, "2026-11-16");
+  assert.equal(effective.runPeriodMode, "complete");
+  assert.equal(store.buildExport(effective).config.startDate, "2026-11-16");
+});
 
 const localConnection = {
   baseUrl: "https://local.atlassian.net",
